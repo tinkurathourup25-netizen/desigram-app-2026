@@ -37,6 +37,53 @@ jobs:
           rm -rf android
           flutter create --platforms=android --project-name desigram --org in.desigram .
 
+      - name: Configure and verify desugaring
+        run: |
+          cd "$PROJECT_DIR"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+
+          if kts.exists():
+              p = kts
+              enabled = "isCoreLibraryDesugaringEnabled = true"
+              dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+          elif groovy.exists():
+              p = groovy
+              enabled = "coreLibraryDesugaringEnabled true"
+              dependency = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+          else:
+              raise SystemExit("ERROR: app Gradle file not found")
+
+          s = p.read_text()
+
+          if "isCoreLibraryDesugaringEnabled = true" not in s and "coreLibraryDesugaringEnabled true" not in s:
+              pattern = r"compileOptions\s*\{"
+              if not re.search(pattern, s):
+                  raise SystemExit("ERROR: compileOptions block not found")
+              s = re.sub(pattern, lambda m: m.group(0) + "\n        " + enabled, s, count=1)
+
+          if "desugar_jdk_libs" not in s:
+              pattern = r"dependencies\s*\{"
+              if not re.search(pattern, s):
+                  raise SystemExit("ERROR: dependencies block not found")
+              s = re.sub(pattern, lambda m: m.group(0) + "\n    " + dependency, s, count=1)
+
+          p.write_text(s)
+          result = p.read_text()
+
+          if "desugar_jdk_libs:2.1.4" not in result:
+              raise SystemExit("ERROR: desugaring library verification failed")
+          if "isCoreLibraryDesugaringEnabled = true" not in result and "coreLibraryDesugaringEnabled true" not in result:
+              raise SystemExit("ERROR: desugaring setting verification failed")
+
+          print("SUCCESS: Desugaring setting and library verified")
+          print("Gradle file:", p)
+          PY
+
       - name: Install dependencies
         run: |
           cd "$PROJECT_DIR"
@@ -45,7 +92,13 @@ jobs:
       - name: Build release APK
         run: |
           cd "$PROJECT_DIR"
+          flutter clean
           flutter build apk --release
+
+      - name: Verify APK exists
+        run: |
+          test -f "$PROJECT_DIR/build/app/outputs/flutter-apk/app-release.apk"
+          ls -lh "$PROJECT_DIR/build/app/outputs/flutter-apk/app-release.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
