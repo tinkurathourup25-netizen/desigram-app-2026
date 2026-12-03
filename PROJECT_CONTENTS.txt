@@ -1,0 +1,11 @@
+DesiGram_Full_Project
+- lib/: Flutter app UI, Appwrite config/service, creator dashboard and monetization config
+- server/: Express API starter; monetization endpoints intentionally disabled pending secure provider/backend integration
+- android/: Android Gradle/Kotlin/Manifest scaffold (not a compiled APK; wrapper JAR not included)
+- android_setup/: Android build status and notes
+- assets/: DesiGram logo
+- docs/: feature roadmap and monetization implementation notes
+- firebase/: starter rules (not used as Appwrite replacement)
+- website/: basic project landing page
+- BUILD_STATUS_HINDI.md: exact build/integration limitations
+- README_HINDI.md: project guide
