@@ -25,20 +25,39 @@ jobs:
         with:
           channel: stable
 
-      - name: Extract DesiGram project
+      - name: Extract and locate DesiGram project
         run: |
-          mkdir -p extracted
-          unzip -o DesiGram_Missing_GitHub_Files.zip -d extracted
-          echo "PROJECT_DIR=$GITHUB_WORKSPACE/extracted" >> "$GITHUB_ENV"
+          set -e
+          if [ ! -f "DesiGram_Missing_GitHub_Files.zip" ]; then
+            echo "ERROR: DesiGram_Missing_GitHub_Files.zip not found in repository root"
+            exit 1
+          fi
+
+          rm -rf extracted apk_output
+          mkdir -p extracted apk_output
+          unzip -q -o DesiGram_Missing_GitHub_Files.zip -d extracted
+
+          PUBSPEC_PATH=$(find extracted -maxdepth 4 -name "pubspec.yaml" | head -n 1)
+          if [ -z "$PUBSPEC_PATH" ]; then
+            echo "ERROR: pubspec.yaml not found inside extracted zip"
+            find extracted -maxdepth 3
+            exit 1
+          fi
+
+          PROJECT_DIR=$(cd "$(dirname "$PUBSPEC_PATH")" && pwd)
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Generate clean Android platform
         run: |
+          set -e
           cd "$PROJECT_DIR"
           rm -rf android
           flutter create --platforms=android --project-name desigram --org in.desigram .
 
-      - name: Configure and verify desugaring
+      - name: Enable core library desugaring
         run: |
+          set -e
           cd "$PROJECT_DIR"
           python3 - <<'PY'
           from pathlib import Path
@@ -49,60 +68,69 @@ jobs:
 
           if kts.exists():
               p = kts
-              enabled = "isCoreLibraryDesugaringEnabled = true"
-              dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+              flag_line = "isCoreLibraryDesugaringEnabled = true"
+              dep_line = '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
           elif groovy.exists():
               p = groovy
-              enabled = "coreLibraryDesugaringEnabled true"
-              dependency = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+              flag_line = "coreLibraryDesugaringEnabled true"
+              dep_line = "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
           else:
-              raise SystemExit("ERROR: app Gradle file not found")
+              raise SystemExit("ERROR: build.gradle or build.gradle.kts not found")
 
-          s = p.read_text()
+          text = p.read_text(encoding="utf-8")
 
-          if "isCoreLibraryDesugaringEnabled = true" not in s and "coreLibraryDesugaringEnabled true" not in s:
-              pattern = r"compileOptions\s*\{"
-              if not re.search(pattern, s):
-                  raise SystemExit("ERROR: compileOptions block not found")
-              s = re.sub(pattern, lambda m: m.group(0) + "\n        " + enabled, s, count=1)
+          if flag_line not in text:
+              if re.search(r"compileOptions\s*\{", text):
+                  text = re.sub(r"(compileOptions\s*\{)", rf"\1\n        {flag_line}", text, count=1)
+              elif re.search(r"(?m)^android\s*\{", text):
+                  text = re.sub(
+                      r"(?m)^(android\s*\{)",
+                      rf"\1\n    compileOptions {{\n        {flag_line}\n    }}",
+                      text,
+                      count=1,
+                  )
+              else:
+                  raise SystemExit("ERROR: android block not found in Gradle file")
 
-          if "desugar_jdk_libs" not in s:
-              pattern = r"dependencies\s*\{"
-              if not re.search(pattern, s):
-                  raise SystemExit("ERROR: dependencies block not found")
-              s = re.sub(pattern, lambda m: m.group(0) + "\n    " + dependency, s, count=1)
+          if "desugar_jdk_libs" not in text:
+              if re.search(r"(?m)^dependencies\s*\{", text):
+                  text = re.sub(r"(?m)^(dependencies\s*\{)", rf"\1\n{dep_line}", text, count=1)
+              else:
+                  text = text.rstrip() + f"\n\ndependencies {{\n{dep_line}\n}}\n"
 
-          p.write_text(s)
-          result = p.read_text()
-
-          if "desugar_jdk_libs:2.1.4" not in result:
-              raise SystemExit("ERROR: desugaring library verification failed")
-          if "isCoreLibraryDesugaringEnabled = true" not in result and "coreLibraryDesugaringEnabled true" not in result:
-              raise SystemExit("ERROR: desugaring setting verification failed")
-
-          print("SUCCESS: Desugaring setting and library verified")
-          print("Gradle file:", p)
+          p.write_text(text, encoding="utf-8")
+          updated = p.read_text(encoding="utf-8")
+          assert flag_line in updated, "Failed to enable desugaring flag"
+          assert "desugar_jdk_libs:2.1.4" in updated, "Failed to add desugar_jdk_libs dependency"
+          print("Verified desugaring configuration in:", p)
           PY
 
-      - name: Install dependencies
+      - name: Get Flutter packages
         run: |
+          set -e
           cd "$PROJECT_DIR"
           flutter pub get
 
       - name: Build release APK
         run: |
+          set -e
           cd "$PROJECT_DIR"
-          flutter clean
           flutter build apk --release
 
-      - name: Verify APK exists
+      - name: Copy APK to upload folder
         run: |
-          test -f "$PROJECT_DIR/build/app/outputs/flutter-apk/app-release.apk"
-          ls -lh "$PROJECT_DIR/build/app/outputs/flutter-apk/app-release.apk"
+          set -e
+          APK_PATH="$PROJECT_DIR/build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: app-release.apk was not generated"
+            exit 1
+          fi
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/apk_output/app-release.apk"
+          ls -lh "$GITHUB_WORKSPACE/apk_output/app-release.apk"
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: DesiGram-APK
-          path: extracted/build/app/outputs/flutter-apk/app-release.apk
+          path: apk_output/app-release.apk
           if-no-files-found: error
