@@ -1,5 +1,3 @@
-name: Build DesiGram APK
-
 on:
   workflow_dispatch:
   push:
@@ -42,3 +40,4 @@ jobs:
         with:
           name: desigram-release-apk
           path: "**/build/app/outputs/flutter-apk/app-release.apk"
+
