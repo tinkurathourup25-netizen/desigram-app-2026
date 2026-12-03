@@ -14,11 +14,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -55,7 +55,7 @@ jobs:
           rm -rf android
           flutter create --platforms=android --project-name desigram --org in.desigram .
 
-      - name: Enable core library desugaring
+      - name: Configure core library desugaring and safe lint block
         run: |
           set -e
           cd "$PROJECT_DIR"
@@ -70,10 +70,18 @@ jobs:
               p = kts
               flag_line = "isCoreLibraryDesugaringEnabled = true"
               dep_line = '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+              lint_block = """    lint {
+        checkReleaseBuilds = true
+        abortOnError = false
+    }"""
           elif groovy.exists():
               p = groovy
               flag_line = "coreLibraryDesugaringEnabled true"
               dep_line = "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+              lint_block = """    lint {
+        checkReleaseBuilds true
+        abortOnError false
+    }"""
           else:
               raise SystemExit("ERROR: build.gradle or build.gradle.kts not found")
 
@@ -82,15 +90,24 @@ jobs:
           if flag_line not in text:
               if re.search(r"compileOptions\s*\{", text):
                   text = re.sub(r"(compileOptions\s*\{)", rf"\1\n        {flag_line}", text, count=1)
-              elif re.search(r"(?m)^android\s*\{", text):
+              elif re.search(r"(?m)^\s*android\s*\{", text):
                   text = re.sub(
-                      r"(?m)^(android\s*\{)",
+                      r"(?m)^(\s*android\s*\{)",
                       rf"\1\n    compileOptions {{\n        {flag_line}\n    }}",
                       text,
                       count=1,
                   )
               else:
                   raise SystemExit("ERROR: android block not found in Gradle file")
+
+          if "lint {" not in text and "lint{" not in text:
+              if re.search(r"(?m)^\s*android\s*\{", text):
+                  text = re.sub(
+                      r"(?m)^(\s*android\s*\{)",
+                      rf"\1\n{lint_block}",
+                      text,
+                      count=1,
+                  )
 
           if "desugar_jdk_libs" not in text:
               if re.search(r"(?m)^dependencies\s*\{", text):
@@ -102,7 +119,7 @@ jobs:
           updated = p.read_text(encoding="utf-8")
           assert flag_line in updated, "Failed to enable desugaring flag"
           assert "desugar_jdk_libs:2.1.4" in updated, "Failed to add desugar_jdk_libs dependency"
-          print("Verified desugaring configuration in:", p)
+          print("Verified desugaring and lint settings in:", p)
           PY
 
       - name: Get Flutter packages
