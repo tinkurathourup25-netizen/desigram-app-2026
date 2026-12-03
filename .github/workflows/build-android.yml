@@ -1,0 +1,55 @@
+name: Build DesiGram APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Extract DesiGram project
+        run: |
+          mkdir -p extracted
+          unzip -o DesiGram_Missing_GitHub_Files.zip -d extracted
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/extracted" >> "$GITHUB_ENV"
+
+      - name: Generate clean Android platform
+        run: |
+          cd "$PROJECT_DIR"
+          rm -rf android
+          flutter create --platforms=android --project-name desigram --org in.desigram .
+
+      - name: Install dependencies
+        run: |
+          cd "$PROJECT_DIR"
+          flutter pub get
+
+      - name: Build release APK
+        run: |
+          cd "$PROJECT_DIR"
+          flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DesiGram-APK
+          path: extracted/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
