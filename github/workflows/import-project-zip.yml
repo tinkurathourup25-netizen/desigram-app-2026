@@ -1,0 +1,53 @@
+name: Import DesiGram Project
+
+on:
+  push:
+    paths:
+      - 'DesiGram_Cloud_Build_Ready.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-project:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract DesiGram files
+        run: |
+          ZIP_FILE="DesiGram_Cloud_Build_Ready.zip"
+          TEMP_DIR="$RUNNER_TEMP/desigram-import"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "Project ZIP not found"
+            exit 1
+          fi
+
+          mkdir -p "$TEMP_DIR"
+          unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
+
+          PROJECT_DIR=$(find "$TEMP_DIR" -type d -name "DesiGram_Full_Project" -print -quit)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Project folder not found"
+            exit 1
+          fi
+
+          cp -a "$PROJECT_DIR/." .
+          rm -f "$ZIP_FILE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Import DesiGram full project"
+            git push
+          fi
